@@ -1,4 +1,5 @@
 import clsx, { type ClassValue } from 'clsx';
+import { toCsv } from './csv';
 
 export const cn = (...inputs: ClassValue[]) => clsx(inputs);
 
@@ -108,13 +109,8 @@ export const daysLeft = (iso: string) => Math.max(0, Math.ceil((new Date(iso).ge
 
 export function downloadCsv(filename: string, rows: Record<string, unknown>[]) {
   if (!rows.length) return;
-  const headers = Object.keys(rows[0]);
-  const escape = (v: unknown) => {
-    const s = v === null || v === undefined ? '' : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const csv = [headers.join(','), ...rows.map((r) => headers.map((h) => escape(r[h])).join(','))].join('\n');
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  // BOM so Excel opens UTF-8 names (José, Müller) correctly
+  const url = URL.createObjectURL(new Blob(['\uFEFF' + toCsv(rows)], { type: 'text/csv;charset=utf-8' }));
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
