@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-API = 'https://api.blitz-api.ai/v2'
+API = os.environ.get('BLITZ_API_URL') or 'https://api.blitz-api.ai/v2'
 SEARCH = {
     'people': {
         'job_title': {'include': ['[CEO]', '[Chief Executive Officer]', '[Founder & CEO]', '[Founder and CEO]', '[Co-Founder & CEO]',
@@ -73,7 +73,12 @@ def call(path: str, body: dict) -> dict:
             if e.code == 404:
                 return {'found': False}
             if e.code in (429, 500, 502, 503, 504):
-                time.sleep(2 ** attempt)
+                # Blitz says how long to wait on a 429; otherwise back off
+                try:
+                    wait = float(e.headers.get('Retry-After') or 0)
+                except (TypeError, ValueError):
+                    wait = 0
+                time.sleep(min(60.0, wait) if wait > 0 else 2 ** attempt)
                 continue
             raise RuntimeError(f'{path} HTTP {e.code}: {e.read()[:200]!r}')
         except (urllib.error.URLError, OSError):   # timeouts, connection resets

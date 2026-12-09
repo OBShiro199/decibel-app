@@ -56,29 +56,63 @@ TIERS = [
 BANDS = ['1-10', '11-50', '51-200', '201-500', '501-1000', '1001-5000', '5001-10000', '10001+']
 INDUSTRIES = json.load(open(os.path.join(HERE, 'data', 'blitz-industries.json')))
 DEPTH = 50000   # Blitz's ceiling per search
-STATE = os.path.expanduser('~/decibel-imports/blitz-us-slices.state.json')
+STATE = os.environ.get('BLITZ_STATE_FILE') or os.path.expanduser('~/decibel-imports/blitz-us-slices.state.json')
 URL = os.environ.get('SUPABASE_URL', '').rstrip('/')
 SKEY = os.environ.get('SUPABASE_SERVICE_ROLE_KEY', '')
 HDR = {'apikey': SKEY, 'authorization': f'Bearer {SKEY}', 'content-type': 'application/json'}
 
 
-def rest(method, path, body=None):
+TIMEOUT = float(os.environ.get('BLITZ_SUPABASE_TIMEOUT') or 180)
+
+
+class Unsure(Exception):
+    """the request may or may not have been carried out (timeout, reset connection, 5xx)"""
+
+
+def rest(method, path, body=None, tries=8):
     req = urllib.request.Request(f'{URL}/rest/v1/{path}', method=method, headers={**HDR, 'prefer': 'return=minimal'},
                                  data=json.dumps(body).encode() if body is not None else None)
-    for attempt in range(8):   # patient: once the table is large, Supabase's disk can slow to a crawl
+    for attempt in range(tries):   # patient: once the table is large, Supabase's disk can slow to a crawl
         try:
-            with urllib.request.urlopen(req, timeout=180) as res:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
                 raw = res.read()
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as e:
-            if e.code >= 500 and attempt < 7:
-                time.sleep(2 ** attempt)
-                continue
-            raise RuntimeError(f'{method} {path[:60]} HTTP {e.code}: {e.read()[:200]!r}')
-        except (urllib.error.URLError, OSError):   # timeouts, connection resets
+            if e.code < 500:
+                raise RuntimeError(f'{method} {path[:60]} HTTP {e.code}: {e.read()[:200]!r}')
+            if attempt == tries - 1:
+                raise Unsure(f'{method} {path[:60]} HTTP {e.code}')
+        except (urllib.error.URLError, OSError) as e:   # timeouts, connection resets
+            if attempt == tries - 1:
+                raise Unsure(f'{method} {path[:60]}: {e}')
+        time.sleep(2 ** attempt)
+
+
+def insert(rows):
+    """Insert rows into us_data_list without ever saving anyone twice. A timeout or 5xx can come back after the
+    database already committed the batch, so before each retry the rows already there are dropped from it
+    (a batch is one statement: all of it is saved or none). 4xx errors are raised for the caller."""
+    todo = rows
+    for attempt in range(8):
+        try:
+            rest('POST', 'us_data_list', todo, tries=1)
+            return
+        except Unsure:
             if attempt == 7:
                 raise
             time.sleep(2 ** attempt)
+            have = already_have([r['linkedin_url'] for r in todo])
+            todo = [r for r in todo if r['linkedin_url'] not in have]
+            if not todo:
+                return
+
+
+def save_state(state):
+    """write the progress file atomically, so a crash mid-write can't leave it half written"""
+    tmp = STATE + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(state, f)
+    os.replace(tmp, STATE)
 
 
 def already_have(urls):
@@ -214,24 +248,25 @@ def main():
                 if (r['mobile_phone'] or emails_only) and r['work_email'] and r['linkedin_url'] not in seen and r['work_email'] not in seen:
                     seen |= {r['linkedin_url'], r['work_email']}
                     unique.append(r)
-            if unique:
+            kept = []
+            for i in range(0, len(unique), 50):   # small inserts stay under the statement timeout
+                batch = unique[i:i + 50]
                 try:
-                    for i in range(0, len(unique), 50):   # small inserts stay under the statement timeout
-                        rest('POST', 'us_data_list', unique[i:i + 50])
-                except RuntimeError as e:   # one malformed row fails the batch: save the rest one by one
+                    insert(batch)
+                    kept += batch
+                except RuntimeError as e:   # one malformed row fails its batch: save that batch one by one
                     if 'HTTP 4' not in str(e):
                         raise
-                    kept = []
-                    for r in unique:
+                    for r in batch:
                         try:
-                            rest('POST', 'us_data_list', [r])
+                            insert([r])
                             kept.append(r)
                         except RuntimeError as e1:
                             if 'HTTP 4' not in str(e1):
                                 raise
                             stats['rejected by table'] = stats.get('rejected by table', 0) + 1
                             print(f'skipped {r["linkedin_url"]}: {str(e1)[:160]}', flush=True)
-                    unique = kept
+            unique = kept
             state['saved'] += len(unique)
             saved_now += len(unique)
             # skim: when a slice's hit rate falls below the floor, park it (keeping its place) and move on to
@@ -242,7 +277,7 @@ def main():
                 state['slices'].pop(0)
                 state['cursor'] = None
                 stats['slices parked'] = stats.get('slices parked', 0) + 1
-            json.dump(state, open(STATE, 'w'))
+            save_state(state)
 
             rate = saved_now / max(1, time.time() - started) * 3600
             print(f'[{where}] +{len(unique)} ({hit:.0%}) · {saved_now:,} this run, {state["saved"]:,} total · {rate:,.0f}/h · {stats} · records left {left}', flush=True)
