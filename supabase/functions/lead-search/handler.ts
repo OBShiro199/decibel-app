@@ -14,6 +14,29 @@ import { crc } from '../_shared/crc.ts';
 const TS_URL = (Deno.env.get('TYPESENSE_URL') ?? '').replace(/\/$/, '');
 const TS_KEY = Deno.env.get('TYPESENSE_API_KEY') ?? '';
 const ANON = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
+/** how long one Typesense or database request may take before the search gives up (a hung server must not hang the page) */
+const TIMEOUT_MS = Number(Deno.env.get('LEAD_SEARCH_TIMEOUT_MS') ?? 8000);
+const UNAVAILABLE = { message: 'Search is unavailable right now. Try again in a moment.' };
+
+/**
+ * fetch with a time limit; a read that fails on the network or with a 5xx is tried once more after a short
+ * pause (searches are reads, so a repeat is safe). Returns null when it never got an answer.
+ */
+async function fetchWithRetry(url: string, init: RequestInit, label: string): Promise<Response | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (res.status < 500 || attempt === 1) return res;
+      await res.body?.cancel();
+      console.error(label, res.status, 'retrying');
+    } catch (e) {
+      console.error(label, (e as Error).name, attempt === 0 ? 'retrying' : 'giving up');
+      if (attempt === 1) return null;
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return null;
+}
 
 type Filters = Record<string, unknown>;
 
@@ -110,7 +133,7 @@ export function toTypesense(f: Filters): { q: string; queryBy: string; filterBy:
   };
 }
 
-Deno.serve(async (req) => {
+export async function handler(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return fail('method_not_allowed', 405);
   if (!TS_URL || !TS_KEY) return fail('search_not_configured', 503);
@@ -151,11 +174,12 @@ Deno.serve(async (req) => {
       exhaustive_search: 'true',
     });
     if (t.queryBy) params.set('query_by', t.queryBy);
-    const res = await fetch(`${TS_URL}/collections/leads/documents/search?${params}`, { headers: { 'X-TYPESENSE-API-KEY': TS_KEY } });
+    const res = await fetchWithRetry(`${TS_URL}/collections/leads/documents/search?${params}`, { headers: { 'X-TYPESENSE-API-KEY': TS_KEY } }, 'typesense');
+    if (!res) return fail('search_failed', 502, UNAVAILABLE);
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
       console.error('typesense', res.status, body?.message, t.filterBy);
-      return fail('search_failed', 502, { message: 'Search is unavailable right now. Try again in a moment.' });
+      return fail('search_failed', 502, UNAVAILABLE);
     }
     found = body.found ?? 0;
     const hits: string[] = (body.hits ?? []).map((h: { document: { id: string } }) => h.document.id);
@@ -167,14 +191,14 @@ Deno.serve(async (req) => {
   if (!ids.length) return json({ rows: [], count, took_ms: Date.now() - started });
 
   // full rows for this page, as the user (membership checked again by the function)
-  const rowsRes = await fetch(`${SUPABASE_URL}/rest/v1/rpc/leads_by_ids`, {
+  const rowsRes = await fetchWithRetry(`${SUPABASE_URL}/rest/v1/rpc/leads_by_ids`, {
     method: 'POST',
     headers: { apikey: ANON, authorization: req.headers.get('authorization') ?? '', 'content-type': 'application/json' },
     body: JSON.stringify({ p_workspace_id: workspaceId, p_ids: ids }),
-  });
-  if (!rowsRes.ok) {
-    console.error('leads_by_ids', rowsRes.status, await rowsRes.text());
-    return fail('search_failed', 502, { message: 'Search is unavailable right now. Try again in a moment.' });
+  }, 'leads_by_ids');
+  if (!rowsRes || !rowsRes.ok) {
+    if (rowsRes) console.error('leads_by_ids', rowsRes.status, (await rowsRes.text()).slice(0, 200));
+    return fail('search_failed', 502, UNAVAILABLE);
   }
   return json({ rows: await rowsRes.json(), count, took_ms: Date.now() - started });
-});
+}
