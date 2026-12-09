@@ -38,7 +38,21 @@ function parseCsv(text: string): string[][] {
   return rows;
 }
 
-Deno.serve(async (req) => {
+/** every row of a query, 1,000 at a time (PostgREST returns at most 1,000 rows per request) */
+async function all<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await page(from, from + 999);
+    if (error) throw new Error(error.message);
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) return out;
+  }
+}
+
+/** an import left 'processing' this long ago was cut off (the function was stopped) and may be run again */
+const STALE_MINUTES = 15;
+
+export async function handler(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const user = await getUser(req);
   if (!user) return fail('unauthorized', 401);
@@ -49,13 +63,26 @@ Deno.serve(async (req) => {
   const { data: imp } = await db.from('imports').select('*').eq('id', import_id).maybeSingle();
   if (!imp) return fail('not_found', 404);
   if (!isAdmin(await getRole(user.id, imp.workspace_id))) return fail('forbidden', 403);
+  // the file must be in this workspace's own folder: the download below uses the service role, which could
+  // otherwise read another workspace's upload if a row named its path
+  const path = String(imp.storage_path ?? '');
+  if (!path.startsWith(`${imp.workspace_id}/`) || path.split('/').includes('..')) return fail('forbidden', 403);
   if (imp.status === 'completed') return json({ imported: imp.imported_count, skipped: imp.skipped_count });
+
+  // claim the import in one statement, so two calls at once (a double click, a retry) can't both run it
+  const stale = new Date(Date.now() - STALE_MINUTES * 60_000).toISOString();
+  const { data: claimed } = await db
+    .from('imports')
+    .update({ status: 'processing', error: null })
+    .eq('id', imp.id)
+    .or(`status.in.(uploaded,mapping,failed),and(status.eq.processing,created_at.lt.${stale})`)
+    .select('id');
+  if (!claimed?.length) return fail('already_running', 409, { message: 'This file is already being imported.' });
 
   const finish = async (patch: Record<string, unknown>) =>
     db.from('imports').update({ ...patch, completed_at: new Date().toISOString() }).eq('id', imp.id);
 
   try {
-    await db.from('imports').update({ status: 'processing' }).eq('id', imp.id);
     const { data: file, error: dlErr } = await db.storage.from('imports').download(imp.storage_path);
     if (dlErr || !file) throw new Error('could not read the uploaded file');
     const rows = parseCsv(await file.text());
@@ -71,14 +98,16 @@ Deno.serve(async (req) => {
     const get = (r: string[], f: string) => (idx[f] === undefined ? '' : (r[idx[f]] ?? '').trim());
 
     const ws = imp.workspace_id as string;
-    const [{ data: existing }, { data: stage }, { data: companies }] = await Promise.all([
-      db.from('people').select('email,mobile_e164').eq('workspace_id', ws),
+    // everyone already in the workspace, however many: a re-run of the same file must not add anyone twice
+    const [existing, { data: stage }, companies] = await Promise.all([
+      all<{ email: string | null; mobile_e164: string | null }>((a, b) =>
+        db.from('people').select('email,mobile_e164').eq('workspace_id', ws).order('id').range(a, b)),
       db.from('pipeline_stages').select('id').eq('workspace_id', ws).order('position').limit(1).maybeSingle(),
-      db.from('tenant_companies').select('id,name').eq('workspace_id', ws),
+      all<{ id: string; name: string }>((a, b) => db.from('tenant_companies').select('id,name').eq('workspace_id', ws).order('id').range(a, b)),
     ]);
-    const emails = new Set((existing ?? []).map((p) => p.email?.toLowerCase()).filter(Boolean));
-    const mobiles = new Set((existing ?? []).map((p) => p.mobile_e164).filter(Boolean));
-    const companyIds = new Map((companies ?? []).map((c) => [c.name.toLowerCase(), c.id as string]));
+    const emails = new Set(existing.map((p) => p.email?.toLowerCase()).filter(Boolean));
+    const mobiles = new Set(existing.map((p) => p.mobile_e164).filter(Boolean));
+    const companyIds = new Map(companies.map((c) => [c.name.toLowerCase(), c.id as string]));
 
     const candidates: Record<string, unknown>[] = [];
     const companyNames: string[] = [];
@@ -130,7 +159,8 @@ Deno.serve(async (req) => {
     const numbers = [...new Set(candidates.flatMap((c) => [c.mobile_e164, c.direct_dial_e164]).filter(Boolean) as string[])];
     const dnc = new Set<string>();
     for (let i = 0; i < numbers.length; i += 500) {
-      const { data } = await db.from('dnc_entries').select('e164').eq('workspace_id', ws).in('e164', numbers.slice(i, i + 500));
+      const { data, error } = await db.from('dnc_entries').select('e164').eq('workspace_id', ws).in('e164', numbers.slice(i, i + 500));
+      if (error) throw new Error(error.message);
       (data ?? []).forEach((d) => dnc.add(d.e164));
     }
     const before = candidates.length;
@@ -141,10 +171,11 @@ Deno.serve(async (req) => {
     // companies: create any that are new
     const newCompanies = [...new Set(companyNames.map((c) => c.trim()))].filter((c) => !companyIds.has(c.toLowerCase()));
     for (let i = 0; i < newCompanies.length; i += 500) {
-      const { data } = await db
+      const { data, error } = await db
         .from('tenant_companies')
         .insert(newCompanies.slice(i, i + 500).map((name) => ({ workspace_id: ws, name, owner_id: user.id })))
         .select('id,name');
+      if (error) throw new Error(error.message);
       (data ?? []).forEach((c) => companyIds.set(c.name.toLowerCase(), c.id));
     }
 
@@ -152,7 +183,8 @@ Deno.serve(async (req) => {
     const allMobiles = candidates.map((c) => c.mobile_e164).filter(Boolean) as string[];
     const tps = new Map<string, string>();
     for (let i = 0; i < allMobiles.length; i += 500) {
-      const { data } = await db.from('tps_cache').select('e164,status').in('e164', allMobiles.slice(i, i + 500));
+      const { data, error } = await db.from('tps_cache').select('e164,status').in('e164', allMobiles.slice(i, i + 500));
+      if (error) throw new Error(error.message);
       (data ?? []).forEach((t) => tps.set(t.e164, t.status));
     }
     const now = new Date().toISOString();
@@ -175,13 +207,15 @@ Deno.serve(async (req) => {
     if (insertedIds.length) {
       for (let i = 0; i < insertedIds.length; i += 500) {
         const chunk = insertedIds.slice(i, i + 500);
-        await db.from('activities').insert(
+        const { error: actErr } = await db.from('activities').insert(
           chunk.map((id) => ({ workspace_id: ws, person_id: id, actor_id: user.id, kind: 'imported', payload: { import_id: imp.id, filename: imp.filename } })),
         );
+        if (actErr) throw new Error(actErr.message);
         if (imp.list_id) {
-          await db.from('list_members').insert(
+          const { error: listErr } = await db.from('list_members').insert(
             chunk.map((id, j) => ({ list_id: imp.list_id, person_id: id, workspace_id: ws, position: i + j, added_by: user.id })),
           );
+          if (listErr) throw new Error(listErr.message);
         }
       }
     }
@@ -192,4 +226,4 @@ Deno.serve(async (req) => {
     await finish({ status: 'failed', error: (e as Error).message });
     return fail((e as Error).message, 422);
   }
-});
+}

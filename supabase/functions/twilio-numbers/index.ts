@@ -213,8 +213,10 @@ Deno.serve(async (req) => {
         await twilio(creds, 'POST', `${REG}/Bundles/${bundle.sid}/ItemAssignments`, { ObjectSid: endUser.sid });
 
         // Proof of address: uploaded from the imports bucket path the browser stored it at.
-        if (input.document?.storage_path) {
-          const { data: file } = await db.storage.from('imports').download(input.document.storage_path);
+        // only from this workspace's own folder (the service role could read any workspace's uploads)
+        const docPath = String(input.document?.storage_path ?? '');
+        if (docPath && docPath.startsWith(`${ws.id}/`) && !docPath.split('/').includes('..')) {
+          const { data: file } = await db.storage.from('imports').download(docPath);
           if (file) {
             const form = new FormData();
             form.append('FriendlyName', `${b.name} proof of address`.slice(0, 64));

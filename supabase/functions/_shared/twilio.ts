@@ -289,7 +289,8 @@ export async function webhook(req: Request, fn: string): Promise<WebhookCtx | Re
 
 export function normalizePhone(p: string | null | undefined, cc = '44'): string | null {
   if (!p) return null;
-  let s = p.replace(/[^0-9+]/g, '');
+  // "+44 (0)7700 900123": after a country code the bracketed trunk 0 is not dialled
+  let s = (/^\s*(\+|00)/.test(p) ? p.replace(/\(\s*0\s*\)/g, '') : p).replace(/[^0-9+]/g, '');
   if (!s) return null;
   if (s.startsWith('00')) s = '+' + s.slice(2);
   if (s.startsWith('0')) s = '+' + cc + s.slice(1);
