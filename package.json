@@ -11,6 +11,7 @@
     "deploy:functions": "bash scripts/deploy-supabase.sh",
     "test:isolation": "pnpm --filter @decibels/web test:isolation",
     "test:credits": "pnpm --filter @decibels/web test:credits",
-    "test:search": "pnpm --filter @decibels/web test:search"
+    "test:search": "pnpm --filter @decibels/web test:search",
+    "test:prod": "pnpm --filter @decibels/web test:prod"
   }
 }

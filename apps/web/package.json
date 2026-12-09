@@ -20,7 +20,9 @@
     "test:dnc-ui": "node scripts/dnc-ui.mjs",
     "test:twilio": "node scripts/twilio-smoke.mjs",
     "test:team": "node scripts/team.mjs",
-    "test:export-tps": "node scripts/export-tps-ui.mjs http://localhost:3005"
+    "test:export-tps": "node scripts/export-tps-ui.mjs http://localhost:3005",
+    "test:prod": "bash tests/run-all.sh",
+    "perf:local": "node tests/perf/baseline.mjs"
   },
   "dependencies": {
     "@decibels/design-tokens": "workspace:*",
