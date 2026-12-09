@@ -18,7 +18,7 @@ and the mobile dialling code. Exact-match values (country, industry, seniorityâ€
 stored as crc32 numbers (fields ending _h), about a sixth of the memory of text;
 the lead-search function hashes filter values the same way.
 """
-import argparse, csv, datetime, io, json, os, re, subprocess, sys, time, urllib.request, zlib
+import argparse, csv, datetime, io, json, os, re, subprocess, sys, time, urllib.error, urllib.request, zlib
 
 TS = os.environ.get('TYPESENSE_LOCAL', 'http://127.0.0.1:8108')
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -38,14 +38,34 @@ def env_file(path):
     return out
 
 
-KEY = env_file('/opt/typesense/.env')['TYPESENSE_API_KEY']
+TS_ENV = os.environ.get('TYPESENSE_ENV_FILE', '/opt/typesense/.env')
+READER_ENV = os.environ.get('READER_ENV_FILE', '/opt/typesense/reader.env')
+_key = []
 
 
-def ts(method, path, body=None, raw=None):
+def key():
+    if not _key:
+        _key.append(os.environ.get('TYPESENSE_API_KEY') or env_file(TS_ENV)['TYPESENSE_API_KEY'])
+    return _key[0]
+
+
+def ts(method, path, body=None, raw=None, tries=5):
+    """one Typesense request. Brief outages (5xx, a reset connection, a timeout) are retried with a growing pause:
+    every call the loader makes is safe to repeat (imports upsert or emplace by id)."""
     data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
-    req = urllib.request.Request(TS + path, data=data, method=method, headers={'X-TYPESENSE-API-KEY': KEY, 'Content-Type': 'application/json'})
-    with urllib.request.urlopen(req, timeout=600) as r:
-        return r.read().decode()
+    for attempt in range(tries):
+        req = urllib.request.Request(TS + path, data=data, method=method, headers={'X-TYPESENSE-API-KEY': key(), 'Content-Type': 'application/json'})
+        try:
+            with urllib.request.urlopen(req, timeout=600) as r:
+                return r.read().decode()
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or attempt == tries - 1:
+                raise
+        except (urllib.error.URLError, OSError):
+            if attempt == tries - 1:
+                raise
+        print(f'typesense {method} {path.split("?")[0]} failed, retrying', flush=True)
+        time.sleep(min(30, 2 ** attempt))
 
 
 def doc(row):
@@ -102,6 +122,8 @@ def main():
     ap.add_argument('--in-place', action='store_true', help='upsert into the collection behind the alias instead of building a new one (new leads are added, existing ones refreshed; memory stays flat)')
     ap.add_argument('--view', default='search_export.leads',
                     help='export view to read: search_export.leads (Decibel, data_list) or search_export.leads_us (the separate US project)')
+    ap.add_argument('--max-failed', type=float, default=0.001,
+                    help='share of leads Typesense may refuse before the load counts as failed (a new collection is then dropped and the alias kept)')
     ap.add_argument('--ids-file', help='load only these contact_ids (one per line), in place, looked up 1,000 at a time by index instead of reading the whole table')
     a = ap.parse_args()
     ids = None
@@ -126,8 +148,41 @@ def main():
     else:
         name = a.alias + '_' + datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d%H%M%S')
         schema['name'] = name
-        ts('POST', '/collections', schema)
+        try:
+            ts('POST', '/collections', schema)
+        except urllib.error.HTTPError as e:
+            if e.code != 409:   # 409: an earlier try already created it
+                raise
         print(f'created {name}', flush=True)
+    try:
+        load(a, ids, name, types, keep)
+    except BaseException:
+        # a half-built collection takes memory the live one needs: drop it (the alias still points at the old one)
+        if not a.in_place:
+            try:
+                ts('DELETE', f'/collections/{name}', tries=2)
+                print(f'dropped the unfinished {name}', flush=True)
+            except Exception:
+                print(f'could not drop {name}; delete it by hand', flush=True)
+        raise
+    if a.in_place:
+        return
+
+    # only a complete load gets here: point the alias at it, then drop the old collection
+    try:
+        old = json.loads(ts('GET', f'/aliases/{a.alias}'))['collection_name']
+    except Exception:
+        old = None
+    ts('PUT', f'/aliases/{a.alias}', {'collection_name': name})
+    print(f'alias {a.alias} -> {name}', flush=True)
+    if old and old != name:
+        ts('DELETE', f'/collections/{old}')
+        print(f'dropped {old}', flush=True)
+
+
+def load(a, ids, name, types, keep):
+    if a.in_place:
+        before = json.loads(ts('GET', f'/collections/{name}'))['num_documents']
 
     base = f"select {', '.join(COLS)} from {a.view}"
     if ids is None:
@@ -141,7 +196,7 @@ def main():
         nonlocal pg
         for sql in sqls:
             pg = subprocess.Popen(['psql', '-X', '-q', '-c', f'\\copy ({sql}) to stdout with csv'], stdout=subprocess.PIPE,
-                                  env={**os.environ, **env_file('/opt/typesense/reader.env')})
+                                  env={**os.environ, **env_file(READER_ENV)})
             yield from csv.reader(io.TextIOWrapper(pg.stdout, encoding='utf-8', newline=''))
             if pg.wait() != 0:
                 return
@@ -157,7 +212,14 @@ def main():
         # email_checked: which leads the finders have looked up) survive a top-up; a new collection takes them fresh
         action = 'emplace' if a.in_place else 'upsert'
         res = ts('POST', f'/collections/{name}/documents/import?action={action}&batch_size={a.batch}', raw='\n'.join(json.dumps(x) for x in batch).encode())
-        bad = [l for l in res.splitlines() if '"success":false' in l]
+        bad = []
+        for line in res.splitlines():   # one JSON result per document
+            try:
+                ok = json.loads(line).get('success') is True
+            except ValueError:
+                ok = False
+            if not ok:
+                bad.append(line)
         failed += len(bad)
         if bad and failed <= 5:
             print('import error:', bad[0][:300], flush=True)
@@ -173,8 +235,6 @@ def main():
                 if mem > a.max_memory_gb * 1024 ** 3:
                     print(f'stopping: Typesense is using {mem / 1024 ** 3:.1f} GB (limit {a.max_memory_gb} GB); keeping the current collection', flush=True)
                     pg.kill()
-                    if not a.in_place:
-                        ts('DELETE', f'/collections/{name}')
                     sys.exit(2)
             if n % 50000 < a.batch:
                 print(f'{n:,} rows, {n / (time.time() - t0):,.0f}/s, {failed} failed', flush=True)
@@ -183,26 +243,18 @@ def main():
             if ahead > 0:
                 time.sleep(ahead)
     flush()
-    if pg.wait() != 0:
+    if pg is None or pg.wait() != 0:
         print('psql failed; keeping the current collection', flush=True)
-        if not a.in_place:
-            ts('DELETE', f'/collections/{name}')
         sys.exit(1)
 
     stats = json.loads(ts('GET', f'/collections/{name}'))
     print(f'loaded {n:,} rows into {name} ({stats["num_documents"]:,} unique leads, {failed} failed) in {time.time() - t0:,.0f}s', flush=True)
+    if failed > a.max_failed * max(n, 1):
+        print(f'stopping: {failed:,} of {n:,} leads were refused (over {a.max_failed:.2%}); '
+              + ('the collection is partly updated' if a.in_place else 'keeping the current collection'), flush=True)
+        sys.exit(3)
     if a.in_place:
         print(f'{stats["num_documents"] - before:,} new leads added', flush=True)
-        return
-    try:
-        old = json.loads(ts('GET', f'/aliases/{a.alias}'))['collection_name']
-    except Exception:
-        old = None
-    ts('PUT', f'/aliases/{a.alias}', {'collection_name': name})
-    print(f'alias {a.alias} -> {name}', flush=True)
-    if old and old != name:
-        ts('DELETE', f'/collections/{old}')
-        print(f'dropped {old}', flush=True)
 
 
 if __name__ == '__main__':
