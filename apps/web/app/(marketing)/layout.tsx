@@ -1,4 +1,5 @@
 import { CookieBanner } from '@/components/marketing/cookie-banner';
+import { FounderBar } from '@/components/marketing/founder-bar';
 import { SiteFooter } from '@/components/marketing/site-footer';
 import { SiteHeader } from '@/components/marketing/site-header';
 
@@ -11,6 +12,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
       >
         Skip to content
       </a>
+      <FounderBar />
       <SiteHeader />
       <main id="main" className="flex-1">
         {children}

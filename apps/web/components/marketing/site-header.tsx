@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { ButtonLink } from '@/components/ui/button';
+import { DB_OFFER } from '@/lib/constants';
+import { SHOW_DIALLER } from '@/lib/feature-flags';
 import { CRM_TOOLS } from '@/lib/integrations-data';
 import { INDUSTRY_LINKS, PRODUCT_LINKS, TOOL_LINKS, type MarketingLink } from '@/lib/marketing-pages';
 import { cn } from '@/lib/utils';
@@ -207,6 +209,22 @@ export function SiteHeader() {
       ))}
     </div>
   );
+
+  // dialler switched off (lib/feature-flags.ts): just the logo and the buy button
+  if (!SHOW_DIALLER) {
+    return (
+      <header className="sticky top-0 z-header h-16 border-b border-white-800 bg-white-200">
+        <div className="mx-auto flex h-full max-w-[1180px] items-center justify-between gap-8 border-x border-white-800 px-5 md:px-8">
+          <Link href="/" aria-label="Decibel home" className="rounded-sm">
+            <Logo />
+          </Link>
+          <CtaLink href={DB_OFFER.stripeLink} variant="primary" location="header_buy">
+            Buy the database · ${DB_OFFER.price}
+          </CtaLink>
+        </div>
+      </header>
+    );
+  }
 
   return (
     <header className="sticky top-0 z-header h-16 border-b border-white-800 bg-white-200">

@@ -1,3 +1,5 @@
+import { founderWhatsAppUrl } from './site';
+
 import type { CallOutcome, CallStatus, CompanySizeBand, Seniority, TpsStatus } from './types';
 
 /** Where the app opens after sign-in, sign-up and onboarding (there is no Today tab). */
@@ -135,3 +137,24 @@ export const CREDIT_PACKS = [
   { id: '2000', credits: 2000, price: 250 },
   { id: '10000', credits: 10000, price: 1000 },
 ];
+
+/**
+ * The one-time database offer (the homepage): the whole UK & EU database for a single $199 payment, emailed to the buyer.
+ * Counts are rounded DOWN from the live search index (3,689,435 contacts, 712,513 with a mobile, 2,472,613 with a work email on 2026-12-11).
+ * Set NEXT_PUBLIC_STRIPE_PAYMENT_LINK to the Stripe Payment Link; until it is set the buy buttons open a WhatsApp chat with the founder instead, so they never dead-end.
+ */
+export const DB_OFFER = {
+  price: 199,
+  currency: 'USD',
+  contacts: '3.6M+',
+  mobiles: '700,000+',
+  emails: '2.4M+',
+  stripeLink: process.env.NEXT_PUBLIC_STRIPE_PAYMENT_LINK || founderWhatsAppUrl('Hi Oliver, I would like to buy the Decibel database.'),
+} as const;
+export const DB_OFFER_LINE = `One payment of $${DB_OFFER.price} · lifetime updates · emailed to you`;
+
+/**
+ * The trust line at the very top of every marketing page. This is a claim about real customers: keep the number true
+ * (UK advertising rules apply), and change it here when it moves.
+ */
+export const TRUST_LINE = 'Trusted by 500 customers';

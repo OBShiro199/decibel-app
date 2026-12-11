@@ -1,6 +1,6 @@
 # Lead search on Typesense
 
-Leads are searched on a Typesense server (Hetzner CAX21, Falkenstein, `https://2-31-47-40.sslip.io`)
+Leads are searched on a Typesense server (Contabo Cloud VPS 8, 24 GB, `https://185-174-253-144.sslip.io`; moved from Hetzner on 2026-11-09)
 instead of Postgres. `data_list` in Supabase stays the source of truth: Typesense returns matching ids
 and exact counts; the app fetches each page's full rows (masked or revealed contact details, DNC flags)
 from Supabase as before.
@@ -8,7 +8,7 @@ from Supabase as before.
 - `leads-schema.json`: the collection. Exact-match values (country, industry, seniority…) are crc32
   numbers (`*_h` fields), about a sixth of the memory of text. Roughly 1.6 KB per lead, so ~4 GB for 2.5M.
 - `load-leads.py`: streams `search_export.leads` (read-only view, no phone numbers or emails) into a new
-  collection, then swaps the `leads` alias, so reloads never interrupt search. Stops above 6 GB of memory.
+  collection, then swaps the `leads` alias, so reloads never interrupt search. Stops above 20 GB of memory (the server has 24 GB).
 
 Server layout (`/opt/typesense`, root only): `docker-compose.yml` (Typesense 30.2 on 127.0.0.1:8108,
 Caddy 2.10.2 on 443 with Let's Encrypt), `.env` (API key), `reader.env` (read-only database login

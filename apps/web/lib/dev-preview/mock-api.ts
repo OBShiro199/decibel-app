@@ -1,7 +1,7 @@
 // Local design preview only: answers Supabase REST, RPC and function calls from
 // sample data so the real app pages render without signing in. Installed by the
 // /dev-preview layout, which refuses to render in production.
-import { RPC, TABLES } from './data';
+import { RPC, TABLES, leadRows } from './data';
 
 let installed = false;
 
@@ -37,6 +37,7 @@ export function installMockApi() {
     if (url.pathname.startsWith('/functions/v1/')) {
       const fn = url.pathname.split('/').pop();
       if (fn === 'billing') return json({ invoices: [] });
+      if (fn === 'lead-search') return json({ rows: leadRows, count: { n: 3689435, exact: true }, took_ms: 14 });
       return new Response(JSON.stringify({ error: 'preview_only' }), { status: 503, headers: { 'content-type': 'application/json' } });
     }
     if (url.pathname.startsWith('/auth/v1/')) return json({});
@@ -44,6 +45,7 @@ export function installMockApi() {
     if (!url.pathname.startsWith('/rest/v1/')) return realFetch(input, init);
 
     const path = url.pathname.slice('/rest/v1/'.length);
+    if (path === 'rpc/count_local') return json({ n: 412093, exact: true });
     const single = (headers.get('accept') ?? '').includes('vnd.pgrst.object');
     if (method !== 'GET' && method !== 'HEAD' && !path.startsWith('rpc/')) return json(single ? {} : []); // writes are no-ops
 

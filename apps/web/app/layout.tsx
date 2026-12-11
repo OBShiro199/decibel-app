@@ -3,6 +3,7 @@ import { Geist } from 'next/font/google';
 import Script from 'next/script';
 import './globals.css';
 import { Providers } from '@/components/providers';
+import { SHOW_DIALLER } from '@/lib/feature-flags';
 import { SITE_DESCRIPTION, SITE_TITLE, SITE_URL } from '@/lib/site';
 
 const SUPABASE_ORIGIN = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, '') ?? '';
@@ -15,7 +16,9 @@ export const metadata: Metadata = {
   title: { default: SITE_TITLE, template: '%s | Decibel' },
   description: SITE_DESCRIPTION,
   applicationName: 'Decibel',
-  keywords: ['B2B data', 'UK mobile numbers', 'EU mobile numbers', 'verified mobiles', 'cold calling software', 'power dialler', 'browser dialler', 'sales dialler UK', 'TPS screening', 'CTPS', 'outbound sales', 'lead database', 'call recording', 'sales pipeline'],
+  keywords: SHOW_DIALLER
+    ? ['B2B data', 'UK mobile numbers', 'EU mobile numbers', 'verified mobiles', 'cold calling software', 'power dialler', 'browser dialler', 'sales dialler UK', 'TPS screening', 'CTPS', 'outbound sales', 'lead database', 'call recording', 'sales pipeline']
+    : ['B2B data', 'UK business contacts', 'EU business contacts', 'mobile numbers', 'lead database', 'B2B leads', 'outbound sales'],
   category: 'business',
   // no site-wide og:title/og:url: each page's own <title> and canonical are used, so a shared
   // link to any page shows that page rather than the homepage

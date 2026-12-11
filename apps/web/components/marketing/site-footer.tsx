@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { SHOW_DIALLER } from '@/lib/feature-flags';
 import { COMPARE_LINKS, INDUSTRY_LINKS, PRODUCT_LINKS, TOOL_LINKS } from '@/lib/marketing-pages';
 import { FOUNDER } from '@/lib/site';
 import { Logo } from './logo';
@@ -56,6 +57,13 @@ const FADE =
 const linkClass = 'text-black-700 transition-colors hover:text-black-0';
 
 export function SiteFooter() {
+  // dialler switched off (lib/feature-flags.ts): only the company contact and the legal pages, none of which are hidden
+  const columns = SHOW_DIALLER
+    ? COLUMNS
+    : [
+        { title: 'Company', links: [{ href: `mailto:${FOUNDER.email}`, label: 'Contact us', external: true }] },
+        { title: 'Legal', links: COLUMNS.find((c) => c.title === 'Legal')!.links.filter((l) => l.href !== '/fair-use') },
+      ];
   return (
     <footer className="border-t border-white-800 bg-white-100">
       <div className="mx-auto max-w-[1180px] border-x border-white-800">
@@ -63,7 +71,7 @@ export function SiteFooter() {
           <div className="grid grid-cols-2 gap-x-6 gap-y-10 sm:grid-cols-3 lg:grid-cols-[1.3fr_repeat(6,1fr)]">
             <div className="col-span-2 sm:col-span-3 lg:col-span-1">
               <Logo />
-              <p className="mt-3 max-w-[240px] text-black-700">Verified UK & EU mobiles, a browser dialler and a pipeline, in one place.</p>
+              <p className="mt-3 max-w-[240px] text-black-700">{SHOW_DIALLER ? 'Verified UK & EU mobiles, a browser dialler and a pipeline, in one place.' : 'The UK & EU business contact database. One payment, lifetime updates.'}</p>
               <p className="t-small mt-6 text-black-0">Talk to the founder</p>
               <ul className="mt-3 space-y-2">
                 <li>
@@ -78,7 +86,7 @@ export function SiteFooter() {
                 </li>
               </ul>
             </div>
-            {COLUMNS.map((col) => (
+            {columns.map((col) => (
               <nav key={col.title} aria-label={col.title}>
                 <p className="t-small text-black-0">{col.title}</p>
                 <ul className="mt-3 space-y-2">

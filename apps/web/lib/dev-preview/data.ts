@@ -55,6 +55,17 @@ export const contacts = SEED.map(([f, l, title, sen, co, domain, ind, size, city
   last_verified_at: ago(i + 2), company_name: co, company_domain: domain, company_size_band: size, industry: ind,
 }));
 
+// Leads search results (the Typesense lead-search function's shape). Mobiles and emails stay hidden until revealed.
+const REVENUE = ['£1m-£5m', '£5m-£10m', '£10m-£50m', '£1m-£5m', '£500k-£1m'];
+export const leadRows = SEED.map(([f, l, title, sen, co, domain, ind, size, city], i) => ({
+  lead_id: `44444444-0000-4000-8000-0000000000${pad(i + 1)}`, full_name: `${f} ${l}`, first_name: f, last_name: l, current_title: title,
+  seniority_level: sen === 'c_level' ? 'c-level' : sen === 'owner' ? 'c-level' : sen, department: 'Executive', role_start_date: null, company_name: co, company_domain: domain, company_industry: ind, main_industry: ind,
+  employee_count_range: size, employee_count: null, revenue_range: REVENUE[i % REVENUE.length], company_founded: 2004 + (i % 15), company_hq_country: 'United Kingdom',
+  contact_country: 'United Kingdom', contact_city: city, contact_location: `${city}, United Kingdom`, linkedin_url: `https://www.linkedin.com/in/${f.toLowerCase()}-${l.toLowerCase()}`,
+  has_mobile: i % 4 !== 3, mobile: null, has_email: true, email: null, email_status: 'valid', has_personal_email: i % 3 === 0, open_to_work: false, is_hiring: i % 5 === 1,
+  last_funding_type: null, total_funding_amount: null, smart_tags: null, person_id: null, on_dnc: false,
+}));
+
 const STAGES = ['New', 'Attempted', 'Connected', 'Meeting booked', 'Qualified', 'Won', 'Lost', 'Not interested', 'Wrong number'];
 export const stages = STAGES.map((name, i) => ({ id: `33333333-0000-4000-8000-0000000000${pad(i + 1)}`, workspace_id: WS, name, position: i + 1, is_won: name === 'Won', is_lost: ['Lost', 'Not interested', 'Wrong number'].includes(name) }));
 
@@ -147,14 +158,35 @@ export const TABLES: Record<string, unknown[]> = {
   // an unfinished power dialler run on the first list, so the dialler offers "pick up where you left off"
   dialler_sessions: [
     {
-      id: 'aaaaaaaa-0000-4000-8000-000000000001', workspace_id: WS, user_id: ME, source: 'list', list_id: lists[0].id, label: lists[0].name, test_number: '+447585509647',
+      id: 'aaaaaaaa-0000-4000-8000-000000000001', workspace_id: WS, user_id: ME, source: 'list', list_id: lists[0].id, label: lists[0].name, test_number: '+447700900123',
       lead_ids: people.slice(0, 6).map((p) => p.id), position: 2, status: 'paused', started_at: ago(0, 3), updated_at: ago(0, 2),
       results: { [people[0].id]: { state: 'done', outcome: 'connected', seconds: 142 }, [people[1].id]: { state: 'done', outcome: 'no_answer', seconds: 31 } },
     },
   ],
 };
 
+// Local businesses (Google Maps listings): invented names, Ofcom drama-range numbers.
+const LOCAL: [string, string, string, number][] = [
+  ['Hartley & Sons Plumbing', 'Plumber', 'Manchester', 4.8], ['The Crumb Bakery', 'Bakery', 'Leeds', 4.7], ['Fade Lab Barbers', 'Barber shop', 'Bristol', 4.9],
+  ['Bloom & Thistle Florist', 'Florist', 'Edinburgh', 4.6], ['Northside Electrical', 'Electrician', 'Newcastle', 4.8], ['Ironbridge Hardware', 'Hardware store', 'Shrewsbury', 4.5],
+  ['Kettle & Co Café', 'Café', 'Brighton', 4.4], ['Brightsmile Dental', 'Dentist', 'Cardiff', 4.7], ['Peak Fitness Studio', 'Gym', 'Sheffield', 4.6],
+  ['Greenway Landscaping', 'Landscaper', 'Oxford', 4.9], ['Copper Pot Kitchen', 'Restaurant', 'York', 4.5], ['Ashford Roofing', 'Roofing contractor', 'Kent', 4.6],
+  ['Paws & Claws Grooming', 'Pet groomer', 'Norwich', 4.8], ['Riverside Physio', 'Physiotherapist', 'Nottingham', 4.9], ['Hilltop Garage', 'Car repair', 'Bath', 4.7],
+  ['Lantern Lane Books', 'Book shop', 'Cambridge', 4.8], ['Summit Accountants', 'Accountant', 'Reading', 4.6], ['Clearview Windows', 'Window installer', 'Leicester', 4.4],
+  ['Harbour Fish Bar', 'Fish and chips', 'Whitby', 4.7], ['Little Acorns Nursery', 'Nursery', 'Liverpool', 4.9],
+];
+export const localRows = LOCAL.map(([name, category, city, rating], i) => {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  return {
+    place_id: `55555555-0000-4000-8000-0000000000${pad(i + 1)}`, name, category, all_categories: category, keyword: `${category.toLowerCase()} in ${city}`,
+    phone: `+44 7700 900${String(200 + i)}`, has_mobile: i % 3 !== 2, whatsapp: null, email: null, all_emails: null, website: `https://${slug}.co.uk`, domain: `${slug}.co.uk`,
+    facebook: null, instagram: null, linkedin: null, address: `${10 + i} High Street, ${city}`, street: `${10 + i} High Street`, neighbourhood: null, city, postcode: null,
+    country: 'United Kingdom', rating, review_url: null, hours: null, maps_url: null, logo_url: null, on_dnc: false,
+  };
+});
+
 export const RPC: Record<string, unknown> = {
+  search_local: localRows,
   today_queue: people.filter((p) => p.tps_status === 'clear' && p.last_outcome !== 'not_interested'),
   can_dial: [{ allowed: true, reason: null }],
   get_invitation: [],

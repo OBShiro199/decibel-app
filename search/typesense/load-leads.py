@@ -118,7 +118,7 @@ def main():
     ap.add_argument('--max-rate', type=int, default=0, help='rows per second, 0 = no cap')
     ap.add_argument('--schema', default=os.path.join(HERE, 'leads-schema.json'))
     ap.add_argument('--alias', default='leads', help='alias to point at the new collection')
-    ap.add_argument('--max-memory-gb', type=float, default=6.0, help='stop (and keep the current collection) above this')
+    ap.add_argument('--max-memory-gb', type=float, default=20.0, help='stop (and keep the current collection) above this')
     ap.add_argument('--in-place', action='store_true', help='upsert into the collection behind the alias instead of building a new one (new leads are added, existing ones refreshed; memory stays flat)')
     ap.add_argument('--view', default='search_export.leads',
                     help='export view to read: search_export.leads (Decibel, data_list) or search_export.leads_us (the separate US project)')
