@@ -1,5 +1,3 @@
-import { founderWhatsAppUrl } from './site';
-
 import type { CallOutcome, CallStatus, CompanySizeBand, Seniority, TpsStatus } from './types';
 
 /** Where the app opens after sign-in, sign-up and onboarding (there is no Today tab). */
@@ -141,7 +139,7 @@ export const CREDIT_PACKS = [
 /**
  * The one-time database offer (the homepage): the whole UK & EU database for a single $199 payment, emailed to the buyer.
  * Counts are rounded DOWN from the live search index (3,689,435 contacts, 712,513 with a mobile, 2,472,613 with a work email on 2026-12-11).
- * Set NEXT_PUBLIC_STRIPE_PAYMENT_LINK to the Stripe Payment Link; until it is set the buy buttons open a WhatsApp chat with the founder instead, so they never dead-end.
+ * The buy link is the live Stripe Payment Link for the $199 product (prod_VnAkErtjiAaH7W in the Decibel live account); NEXT_PUBLIC_STRIPE_PAYMENT_LINK overrides it.
  */
 export const DB_OFFER = {
   price: 199,
@@ -149,7 +147,7 @@ export const DB_OFFER = {
   contacts: '3.6M+',
   mobiles: '700,000+',
   emails: '2.4M+',
-  stripeLink: process.env.NEXT_PUBLIC_STRIPE_PAYMENT_LINK || founderWhatsAppUrl('Hi Oliver, I would like to buy the Decibel database.'),
+  stripeLink: process.env.NEXT_PUBLIC_STRIPE_PAYMENT_LINK || 'https://buy.stripe.com/8x24gz3B5f0y9vt7vZg7e0d',
 } as const;
 export const DB_OFFER_LINE = `One payment of $${DB_OFFER.price} · lifetime updates · emailed to you`;
 

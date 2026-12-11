@@ -45,5 +45,5 @@ These pages were left alone on purpose. Review them before relying on the dialle
 
 ## Other homepage settings
 
-- `NEXT_PUBLIC_STRIPE_PAYMENT_LINK`: the Stripe Payment Link for the $199 purchase. Until it is set, the buy buttons open a WhatsApp chat with the founder.
+- The $199 Stripe Payment Link is built into `DB_OFFER` in `lib/constants.ts` (product `prod_VnAkErtjiAaH7W`, link `plink_1UlaPOF8NnDGvVt0fbjpca1b`, Decibel live account). Set `NEXT_PUBLIC_STRIPE_PAYMENT_LINK` to override it.
 - The counts on the page (3.6M+, 700,000+, 2.4M+) are rounded down from the live search index and set in `DB_OFFER`.
